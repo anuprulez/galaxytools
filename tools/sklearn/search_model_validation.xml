@@ -1,4 +1,4 @@
-<tool id="sklearn_searchcv" name="Hyperparameter Search" version="@VERSION@" profile="@PROFILE@">
+<tool id="sklearn_searchcv" name="Hyperparameter Search" version="@VERSION@+galaxy1" profile="@PROFILE@">
     <description>performs hyperparameter optimization using various SearchCVs</description>
     <macros>
         <import>main_macros.xml</import>
@@ -28,9 +28,11 @@
             </section>
         </macro>
     </macros>
-    <expand macro="python_requirements" />
+    <expand macro="python_requirements">
+        <requirement type="package" version="4.5.0">optuna</requirement>
+    </expand>
     <expand macro="macro_stdio" />
-    <version_command>echo "@VERSION@"</version_command>
+    <version_command>echo "@VERSION@+galaxy1"</version_command>
     <command>
         <![CDATA[
         export HDF5_USE_FILE_LOCKING='FALSE';
@@ -75,6 +77,7 @@
                 <option value="GridSearchCV" selected="true">GridSearchCV - Exhaustive search over specified parameter values for an estimator </option>
                 <option value="RandomizedSearchCV">RandomizedSearchCV - Randomized search on hyper parameters for an estimator</option>
                 <option value="skopt.BayesSearchCV">BayesSearchCV - Bayesian optimization over hyper parameters</option>
+                <option value="OptunaSearchCV">Optuna - Bayesian optimization using the Tree-structured Parzen Estimator</option>
             </param>
             <when value="GridSearchCV">
             </when>
@@ -95,6 +98,10 @@
                 <param argument="n_points" type="integer" value="1" label="Number of parameter settings to sample in parallel" help="Maximum parallel equals n_points times cv jobs." />
                 <expand macro="random_state" />
             </when>
+            <when value="OptunaSearchCV">
+                <param argument="n_iter" type="integer" value="50" min="1" label="Number of Optuna trials" help="Each trial evaluates a parameter setting by cross-validation. The first 10 trials use random sampling." />
+                <expand macro="random_state" help_text="Set a seed to reproduce Optuna's sampling. Set seeds for the CV splitter and estimator separately if they use randomness." />
+            </when>
         </conditional>
         <expand macro="search_cv_estimator" />
         <section name="options" title="Advanced Options for SearchCV" expanded="false">
@@ -114,7 +121,7 @@
         <param name="save" type="select" label="Save best estimator?" help="For a non-deep learning model, save will output fitted best_estimator_ or a list of cv_results_ from each outer split if in nested CV mode. For a deep learning model, by checking the boolean option below the model input, the outputs are two parts, model skeleton and weights. Save Deep learning model for nested CV is not supported.">
             <option value="nope">Nope, save is unnecessary</option>
             <option value="save_estimator" selected="true">Fitted best estimator or Detailed cv_results_ from nested CV</option>
-            <option value="save_no_fit">SearchCV object without fitting</option>
+            <option value="save_no_fit">SearchCV object without fitting (Grid, Randomized, and BayesSearchCV)</option>
         </param>
     </inputs>
     <outputs>
@@ -254,6 +261,46 @@
                 <assert_contents>
                     <has_n_columns n="15" />
                     <has_text text="param_robustscaler__with_centering" />
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="2">
+            <conditional name="search_algos">
+                <param name="selected_search_algo" value="OptunaSearchCV" />
+                <param name="n_iter" value="3" />
+                <param name="random_state" value="42" />
+            </conditional>
+            <param name="infile_estimator" value="pipeline01" ftype="h5mlm" />
+            <section name="search_params_builder">
+                <repeat name="param_set">
+                    <param name="sp_list" value="[1, 10, 100]" />
+                    <param name="sp_name" value="svr__C" />
+                </repeat>
+            </section>
+            <section name="options">
+                <conditional name="cv_selector">
+                    <param name="selected_cv" value="default" />
+                    <param name="n_splits" value="3" />
+                </conditional>
+            </section>
+            <conditional name="input_options">
+                <param name="selected_input" value="tabular" />
+                <param name="infile1" value="regression_X.tabular" ftype="tabular" />
+                <param name="header1" value="true" />
+                <conditional name="column_selector_options_1">
+                    <param name="selected_column_selector_option" value="all_columns" />
+                </conditional>
+                <param name="infile2" value="regression_y.tabular" ftype="tabular" />
+                <param name="header2" value="true" />
+                <conditional name="column_selector_options_2">
+                    <param name="selected_column_selector_option2" value="all_columns" />
+                </conditional>
+            </conditional>
+            <output name="outfile_result">
+                <assert_contents>
+                    <has_n_lines n="4" />
+                    <has_text text="param_svr__C" />
+                    <has_text text="mean_test_score" />
                 </assert_contents>
             </output>
         </test>
@@ -918,8 +965,15 @@
     <help>
         <![CDATA[
 **What it does**
-Searches optimized parameter settings for an estimator or pipeline through either exhaustive grid cross validation search or Randomized cross validation search.
+Searches for hyperparameter settings for an estimator or pipeline using grid, randomized, Bayesian, or Optuna search with cross-validation.
 please refer to `Scikit-learn model_selection GridSearchCV`_, `Scikit-learn model_selection RandomizedSearchCV`_ and `Tuning hyper-parameters`_.
+
+**Optuna search**
+
+Optuna samples from the values entered in the Search parameters Builder. Use a list or array of choices
+for each parameter, such as `[0.01, 0.1, 1, 10]`. Optuna maximizes the mean cross-validation score
+for the primary metric. The first 10 trials use random sampling, and subsequent trials use Optuna's
+Tree-structured Parzen Estimator. You can save the fitted best estimator or the nested CV results.
 
 **Return**
 

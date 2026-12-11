@@ -32,6 +32,7 @@ from sklearn import (
     model_selection,
     preprocessing,
 )
+from sklearn.base import is_classifier
 from sklearn.exceptions import FitFailedWarning
 from sklearn.model_selection import _search, _validation
 from sklearn.model_selection._validation import cross_validate
@@ -52,6 +53,106 @@ NON_SEARCHABLE = (
 )
 
 ModelToHDF5.dispatch[type(np.mean)] = ModelToHDF5.save_global
+
+
+class OptunaSearchCV(model_selection.RandomizedSearchCV):
+    """Use Optuna to choose candidates and scikit-learn to score and refit them."""
+
+    def __init__(
+        self,
+        estimator,
+        param_distributions,
+        *,
+        n_iter=50,
+        scoring=None,
+        n_jobs=None,
+        refit=True,
+        cv=None,
+        verbose=0,
+        pre_dispatch="2*n_jobs",
+        random_state=None,
+        error_score=np.nan,
+        return_train_score=False,
+        primary_scoring=None,
+    ):
+        super().__init__(
+            estimator,
+            param_distributions,
+            n_iter=n_iter,
+            scoring=scoring,
+            n_jobs=n_jobs,
+            refit=refit,
+            cv=cv,
+            verbose=verbose,
+            pre_dispatch=pre_dispatch,
+            random_state=random_state,
+            error_score=error_score,
+            return_train_score=return_train_score,
+        )
+        self.primary_scoring = primary_scoring
+
+    def fit(self, X, y=None, *, groups=None, **fit_params):
+        # Reuse the same folds across trials, including for unseeded splitters.
+        original_cv = self.cv
+        splitter = model_selection.check_cv(
+            original_cv, y, classifier=is_classifier(self.estimator)
+        )
+        self.cv = list(splitter.split(X, y, groups))
+        try:
+            return super().fit(X, y, groups=groups, **fit_params)
+        finally:
+            self.cv = original_cv
+
+    def _run_search(self, evaluate_candidates):
+        import optuna
+
+        if not self.param_distributions:
+            raise ValueError("Optuna requires at least one search parameter.")
+
+        choices = {}
+        for name, values in self.param_distributions.items():
+            if not isinstance(values, (list, tuple, range, np.ndarray)):
+                raise ValueError(
+                    f"Optuna search parameter {name!r} must use a list or array of choices."
+                )
+            choices[name] = list(values)
+            if not choices[name]:
+                raise ValueError(f"Optuna search parameter {name!r} has no choices.")
+
+        choice_indices = {name: list(range(len(values))) for name, values in choices.items()}
+        score_column = "mean_test_score"
+        if isinstance(self.scoring, dict):
+            score_column = f"mean_test_{self.primary_scoring}"
+
+        def objective(trial):
+            # Sampling indices also supports estimator objects and mixed types.
+            candidate = {
+                name: values[trial.suggest_categorical(name, choice_indices[name])]
+                for name, values in choices.items()
+            }
+            try:
+                results = evaluate_candidates([candidate])
+            except ValueError as exc:
+                # SearchCV raises before recording a candidate if every fold fails.
+                message = str(exc).lstrip()
+                if (
+                    self.error_score != "raise"
+                    and message.startswith("All the ")
+                    and " fits failed." in message
+                ):
+                    raise optuna.TrialPruned(str(exc)) from exc
+                raise
+
+            score = results[score_column][-1]
+            if np.isnan(score):
+                raise optuna.TrialPruned("The mean cross-validation score is NaN.")
+            return score
+
+        sampler = optuna.samplers.TPESampler(seed=self.random_state)
+        study = optuna.create_study(direction="maximize", sampler=sampler)
+        study.optimize(objective, n_trials=self.n_iter)
+        if not study.best_trials:
+            raise ValueError("No Optuna trial produced a valid cross-validation score.")
 
 
 def _eval_search_params(params_builder):
@@ -577,6 +678,8 @@ def main(
     optimizer = search_algos_and_options.pop("selected_search_algo")
     if optimizer == "skopt.BayesSearchCV":
         optimizer = BayesSearchCV
+    elif optimizer == "OptunaSearchCV":
+        optimizer = OptunaSearchCV
     else:
         optimizer = getattr(model_selection, optimizer)
 
@@ -638,6 +741,8 @@ def main(
         options["error_score"] = np.nan
     if options["refit"] and isinstance(options["scoring"], dict):
         options["refit"] = primary_scoring
+    if optimizer is OptunaSearchCV:
+        options["primary_scoring"] = primary_scoring
     if "pre_dispatch" in options and options["pre_dispatch"] == "":
         options["pre_dispatch"] = None
 
@@ -646,6 +751,11 @@ def main(
 
     # save the SearchCV object without fit
     if params["save"] == "save_no_fit":
+        if optimizer is OptunaSearchCV:
+            raise ValueError(
+                "Optuna cannot export an unfitted search object. "
+                "Choose a fitted output or disable saving."
+            )
         searcher = optimizer(estimator, param_grid, **options)
         dump_model_to_h5(searcher, outfile_object)
         return 0
@@ -682,7 +792,7 @@ def main(
             cv_selector.pop("n_stratification_bins", None)
         outer_cv, _ = get_cv(cv_selector)
         # nested CV, outer cv using cross_validate
-        if options["error_score"] == "raise":
+        if options["error_score"] == "raise" or optimizer is OptunaSearchCV:
             rval = cross_validate(
                 searcher,
                 X,
@@ -765,7 +875,7 @@ def main(
     # no outer split
     else:
         searcher.set_params(n_jobs=N_JOBS)
-        if options["error_score"] == "raise":
+        if options["error_score"] == "raise" or optimizer is OptunaSearchCV:
             searcher.fit(X, y, groups=groups)
         else:
             warnings.simplefilter("always", FitFailedWarning)
