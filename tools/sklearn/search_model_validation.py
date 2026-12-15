@@ -34,6 +34,7 @@ from sklearn import (
     preprocessing,
 )
 from sklearn.base import is_classifier
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.exceptions import FitFailedWarning
 from sklearn.model_selection import _search, _validation
 from sklearn.model_selection._validation import cross_validate
@@ -54,6 +55,29 @@ NON_SEARCHABLE = (
 )
 
 ModelToHDF5.dispatch[type(np.mean)] = ModelToHDF5.save_global
+
+
+def _restore_forest_defaults(obj, seen=None):
+    """Restore the new forest parameter on models saved by older sklearn."""
+    if seen is None:
+        seen = set()
+    if id(obj) in seen:
+        return
+    seen.add(id(obj))
+    if isinstance(obj, (RandomForestClassifier, RandomForestRegressor)):
+        if not hasattr(obj, "categorical_features"):
+            obj.categorical_features = None
+    # Inspect stored state: get_params itself fails on these legacy models.
+    if isinstance(obj, dict):
+        children = obj.values()
+    elif isinstance(obj, (list, tuple)):
+        children = obj
+    elif hasattr(obj, "get_params"):
+        children = vars(obj).values()
+    else:
+        return
+    for child in children:
+        _restore_forest_defaults(child, seen)
 
 
 class OptunaSearchCV(model_selection.RandomizedSearchCV):
@@ -693,6 +717,7 @@ def main(
     )
 
     estimator = load_model_from_h5(infile_estimator)
+    _restore_forest_defaults(estimator)
 
     estimator = clean_params(estimator)
 

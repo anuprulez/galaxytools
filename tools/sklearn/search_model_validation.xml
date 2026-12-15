@@ -434,7 +434,12 @@
                 </conditional>
             </conditional>
             <param name="save" value="save_estimator" />
-            <output name="outfile_object" file="searchCV01" compare="sim_size" delta="10" />
+            <!-- Serialized size includes version-dependent sklearn HTML metadata. -->
+            <output name="outfile_object">
+                <assert_contents>
+                    <has_h5_keys keys="-model_config-,-model_hyperparameters-,-model_weights-" />
+                </assert_contents>
+            </output>
         </test>
         <test expect_num_outputs="2">
             <conditional name="search_algos">
@@ -604,7 +609,12 @@
                 </conditional>
             </conditional>
             <param name="save" value="save_estimator" />
-            <output name="outfile_object" file="searchCV02" compare="sim_size" delta="10" />
+            <!-- Serialized size includes version-dependent sklearn HTML metadata. -->
+            <output name="outfile_object">
+                <assert_contents>
+                    <has_h5_keys keys="-model_config-,-model_hyperparameters-,-model_weights-" />
+                </assert_contents>
+            </output>
         </test>
         <test expect_num_outputs="2">
             <conditional name="search_algos">
@@ -713,7 +723,12 @@
                     <has_text text="0.8717611286791536" />
                 </assert_contents>
             </output>
-            <output name="outfile_object" file="searchCV03" compare="sim_size" delta="10" />
+            <!-- Serialized size includes version-dependent sklearn HTML metadata. -->
+            <output name="outfile_object">
+                <assert_contents>
+                    <has_h5_keys keys="-model_config-,-model_hyperparameters-,-model_weights-" />
+                </assert_contents>
+            </output>
         </test>
         <test expect_failure="true">
             <conditional name="search_algos">
