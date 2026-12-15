@@ -6,7 +6,7 @@
             <param name="infile_estimator" type="data" format="h5mlm" label="Choose the dataset containing pipeline/estimator object" />
             <param name="is_deep_learning" type="boolean" truevalue="booltrue" falsevalue="boolfalse" checked="false" label="Is the estimator a deep learning model?" />
             <section name="search_params_builder" title="Search parameters Builder" expanded="true">
-                <repeat name="param_set" min="1" max="30" title="Parameter settings for search:">
+                <repeat name="param_set" min="1" max="30" title="Search parameter">
                     <param name="sp_name" type="select" optional="true" label="Choose a parameter name (with current value)">
                         <options from_dataset="infile_estimator" meta_file_key="hyper_params" startswith="@">
                             <column name="name" index="2" />
@@ -14,7 +14,7 @@
                             <filter type="unique_value" column="1" />
                         </options>
                     </param>
-                    <param name="sp_list" type="text" value="" optional="true" label="Search list" help="list or array-like, for example: [1, 10, 100, 1000], [True, False] and ['auto', 'sqrt', None]. See `help` section for more examples">
+                    <param name="sp_list" type="text" value="" optional="true" label="Search values or range" help="For Optuna, enter numeric bounds [minimum, maximum], e.g. [1, 1000] for integers or [0.01, 10.0] for floats; categorical choices use a list, e.g. ['linear', 'poly', 'rbf'] or [True, False]. For other searches, enter a list or array of values. Use Insert Search parameter to add another setting and select a different parameter name in each setting.">
                         <sanitizer>
                         <valid initial="default">
                             <add value="&apos;" />
@@ -29,7 +29,7 @@
         </macro>
     </macros>
     <expand macro="python_requirements">
-        <requirement type="package" version="4.5.0">optuna</requirement>
+
     </expand>
     <expand macro="macro_stdio" />
     <version_command>echo "@VERSION@+galaxy1"</version_command>
@@ -273,8 +273,20 @@
             <param name="infile_estimator" value="pipeline01" ftype="h5mlm" />
             <section name="search_params_builder">
                 <repeat name="param_set">
-                    <param name="sp_list" value="[1, 10, 100]" />
+                    <param name="sp_list" value="[1.0, 100.0]" />
                     <param name="sp_name" value="svr__C" />
+                </repeat>
+                <repeat name="param_set">
+                    <param name="sp_list" value="[2, 4]" />
+                    <param name="sp_name" value="svr__degree" />
+                </repeat>
+                <repeat name="param_set">
+                    <param name="sp_list" value="['linear', 'rbf']" />
+                    <param name="sp_name" value="svr__kernel" />
+                </repeat>
+                <repeat name="param_set">
+                    <param name="sp_list" value="[True, False]" />
+                    <param name="sp_name" value="robustscaler__with_centering" />
                 </repeat>
             </section>
             <section name="options">
@@ -300,6 +312,9 @@
                 <assert_contents>
                     <has_n_lines n="4" />
                     <has_text text="param_svr__C" />
+                    <has_text text="param_svr__degree" />
+                    <has_text text="param_svr__kernel" />
+                    <has_text text="param_robustscaler__with_centering" />
                     <has_text text="mean_test_score" />
                 </assert_contents>
             </output>
@@ -970,8 +985,13 @@ please refer to `Scikit-learn model_selection GridSearchCV`_, `Scikit-learn mode
 
 **Optuna search**
 
-Optuna samples from the values entered in the Search parameters Builder. Use a list or array of choices
-for each parameter, such as `[0.01, 0.1, 1, 10]`. Optuna maximizes the mean cross-validation score
+For numerical parameters, enter only two bounds, such as `[0.01, 10.0]`. Optuna samples
+throughout this range, including the endpoints. Two integer bounds, such as `[1, 100]`,
+produce integer samples; use a decimal bound for continuous sampling. Longer numeric lists
+are rejected. For categorical parameters, enter a list of choices, such as
+`['linear', 'poly', 'rbf']`; boolean choices such as `[True, False]` are also supported.
+Use **Insert Search parameter** to add more parameters and select a different parameter
+name in each setting. Optuna maximizes the mean cross-validation score
 for the primary metric. The first 10 trials use random sampling, and subsequent trials use Optuna's
 Tree-structured Parzen Estimator. You can save the fitted best estimator or the nested CV results.
 

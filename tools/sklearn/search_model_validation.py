@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+from numbers import Integral, Real
 import sys
 import warnings
 
@@ -109,27 +110,50 @@ class OptunaSearchCV(model_selection.RandomizedSearchCV):
         if not self.param_distributions:
             raise ValueError("Optuna requires at least one search parameter.")
 
-        choices = {}
+        spaces = {}
         for name, values in self.param_distributions.items():
             if not isinstance(values, (list, tuple, range, np.ndarray)):
                 raise ValueError(
-                    f"Optuna search parameter {name!r} must use a list or array of choices."
+                    f"Optuna search parameter {name!r} requires numeric bounds "
+                    "[minimum, maximum] or a list of categorical choices."
                 )
-            choices[name] = list(values)
-            if not choices[name]:
-                raise ValueError(f"Optuna search parameter {name!r} has no choices.")
+            values = list(values)
+            if not values:
+                raise ValueError(f"Optuna search parameter {name!r} has no values.")
+            numeric = all(
+                isinstance(value, Real) and not isinstance(value, (bool, np.bool_))
+                for value in values
+            )
+            if numeric:
+                if len(values) != 2 or not all(np.isfinite(v) for v in values):
+                    raise ValueError(
+                        f"Numeric Optuna parameter {name!r} requires exactly two "
+                        "finite bounds: [minimum, maximum]."
+                    )
+                if values[0] > values[1]:
+                    raise ValueError(
+                        f"Optuna parameter {name!r}: minimum must not exceed maximum."
+                    )
+                kind = "int" if all(isinstance(v, Integral) for v in values) else "float"
+            else:
+                kind = "categorical"
+            spaces[name] = (kind, values)
 
-        choice_indices = {name: list(range(len(values))) for name, values in choices.items()}
         score_column = "mean_test_score"
         if isinstance(self.scoring, dict):
             score_column = f"mean_test_{self.primary_scoring}"
 
         def objective(trial):
-            # Sampling indices also supports estimator objects and mixed types.
-            candidate = {
-                name: values[trial.suggest_categorical(name, choice_indices[name])]
-                for name, values in choices.items()
-            }
+            candidate = {}
+            for name, (kind, values) in spaces.items():
+                if kind == "int":
+                    candidate[name] = trial.suggest_int(name, int(values[0]), int(values[1]))
+                elif kind == "float":
+                    candidate[name] = trial.suggest_float(name, float(values[0]), float(values[1]))
+                else:
+                    # Indices also support estimator objects and mixed types.
+                    index = trial.suggest_categorical(name, list(range(len(values))))
+                    candidate[name] = values[index]
             try:
                 results = evaluate_candidates([candidate])
             except ValueError as exc:
@@ -164,6 +188,13 @@ def _eval_search_params(params_builder):
             continue
 
         param_name = p["sp_name"]
+        if not param_name:
+            raise ValueError("Choose a parameter name for every non-empty search setting.")
+        if param_name in search_params:
+            raise ValueError(
+                f"Parameter {param_name!r} was added more than once. "
+                "Choose a different parameter name in each added setting."
+            )
         if param_name.lower().endswith(NON_SEARCHABLE):
             print(
                 "Warning: `%s` is not eligible for search and was omitted!" % param_name
